@@ -119,8 +119,7 @@ window.__ModuleLoader__.load({
         || (item.preferAuthor || []).some((entry) => entry.name)
         || (item.preferPublisher || []).some((entry) => entry.name)
         || item.preferTimeWord || (item.preferTime || []).length
-        || (item.preferBooks || []).some((entry) => entry.bookInfo?.title)
-        || (item.medals || []).length,
+        || (item.preferBooks || []).some((entry) => entry.bookInfo?.title),
       );
     }
 
@@ -255,23 +254,6 @@ window.__ModuleLoader__.load({
         ));
       }
 
-      const medals = item.medals || [];
-      if (medals.length) {
-        const names = [];
-        for (const medal of medals) {
-          if (medal.name && !names.includes(medal.name)) names.push(medal.name);
-          if (names.length === 3) break;
-        }
-        blocks.push(h('div', { className: 'wob-extra-row', key: 'medals' },
-          h('div', { className: 'wob-extra-title' }, '阅读勋章'),
-          h('div', { className: 'wob-tags' },
-            h('span', { className: 'wob-tag strong' }, `${medals.length} 枚`),
-            names.map((name, index) => h('span', { className: 'wob-tag', key: index }, name)),
-            medals.length > names.length ? h('span', { className: 'wob-tag' }, '等') : null,
-          ),
-        ));
-      }
-
       if (!blocks.length) return null;
       return h('div', { className: 'wob-extra-body' }, blocks);
     }
@@ -338,7 +320,7 @@ window.__ModuleLoader__.load({
       const reading = snapshot?.reading || {};
       const groups = MODES.filter((mode) => hasReadingExtras(reading[mode]));
       if (!groups.length) return null;
-      return h(Section, { title: '阅读偏好', meta: '阅读构成、偏好与勋章' },
+      return h(Section, { title: '阅读偏好', meta: '阅读构成与偏好' },
         groups.map((mode) => {
           const item = reading[mode] || {};
           const meta = item.readDays != null ? `阅读 ${item.readDays} 天 · ${duration(item.totalReadTime)}` : duration(item.totalReadTime);
@@ -681,14 +663,6 @@ window.__ModuleLoader__.load({
             h('strong', null, '还没有可显示的导出内容'),
             h('div', null, '填写 API Key 后点击“立即同步”，完成后这里会显示阅读统计、笔记和推荐。'),
           ),
-
-          h('footer', { className: 'wob-footer' },
-            h('div', { className: 'wob-author-card' },
-              h('span', null, '开发 By：吹梦到西洲丶'),
-              h('span', null, '邮箱：', h('a', { href: 'mailto:DreamonLei@qq.com' }, 'DreamonLei@qq.com')),
-            ),
-            h('div', { className: 'wob-footer-note' }, `微信读书 Skill ${data?.skillVersion || '1.0.7'} · 数据仅保存在本机与你的 Obsidian 库`),
-          ),
         ),
       );
     }
@@ -896,10 +870,6 @@ window.__ModuleLoader__.load({
       .wob-recommend-meta{margin-top:2px;color:var(--wob-text);font-size:13px}
       .wob-empty{margin-top:18px;padding:42px 24px;border:1px dashed var(--wob-line-strong);border-radius:14px;background:var(--wob-card-bg);text-align:center;color:var(--wob-muted)}
       .wob-empty strong{display:block;color:var(--wob-text);font-size:18px;margin-bottom:6px}
-      .wob-footer{display:grid;justify-items:center;gap:10px;margin:26px 0 4px;color:var(--wob-muted);font-size:13px}
-      .wob-author-card{display:inline-flex;align-items:center;flex-wrap:wrap;justify-content:center;gap:10px;padding:9px 14px;border:1px solid var(--wob-line);border-radius:999px;background:var(--wob-card-bg);box-shadow:var(--wob-shadow)}
-      .wob-author-card a{color:var(--wob-accent-deep);font-weight:700}
-      .wob-footer-note{font-size:12px;text-align:center}
       @media(max-width:760px){.wob-topbar{position:static}}
       @media(max-width:1100px){
         .wob-topbar-inner{grid-template-columns:1fr}
