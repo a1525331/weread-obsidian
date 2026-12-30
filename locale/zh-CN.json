@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "微信读书 · Obsidian",
+    "description": "同步微信读书统计、单书阅读明细、划线和想法，以保留手写内容的方式导出到 Obsidian。",
+    "detail": "提供 DSH 原生面板、账号隔离快照、增量同步、三并发抓取，以及兼容 WeReadLocalApp 模板的单书笔记和统计总览。"
+  }
+}

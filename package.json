@@ -1,0 +1,53 @@
+{
+  "name": "weread-obsidian",
+  "version": "0.1.0",
+  "description": "Export WeRead statistics, reading details, highlights and reviews to Obsidian with legacy note merging.",
+  "license": "MIT",
+  "type": "module",
+  "main": "index.js",
+  "engines": {
+    "node": ">=22.19",
+    "dsh": ">=0.2.2"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "weread",
+    "obsidian",
+    "reading-statistics",
+    "markdown-export"
+  ],
+  "scripts": {
+    "check": "node --check index.js && node --check client.js && node --check lib/gateway.js && node --check lib/store.js && node --check lib/sync.js && node --check lib/exporter.js && node scripts/check-package.mjs",
+    "test": "node --test tests/*.test.js",
+    "verify": "npm run check && npm test"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./assets/icon.png",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib/",
+    "cordis.patch.yml",
+    "locale/",
+    "assets/icon.png",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}

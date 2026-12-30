@@ -1,0 +1,9 @@
+- insert:
+    - id: weread-obsidian
+      name: weread-obsidian
+      config:
+        skillVersion: '1.0.7'
+        requestTimeoutMs: 30000
+        concurrency: 3
+        fullRefreshDays: 30
+        dataDir: ''

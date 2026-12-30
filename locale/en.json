@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "WeRead for Obsidian",
+    "description": "Export WeRead statistics, per-book reading details, highlights and reviews to Obsidian while preserving handwritten notes.",
+    "detail": "A native DSH panel with account-scoped snapshots, incremental sync, three-way concurrency, legacy-compatible book notes and a reading overview."
+  }
+}
