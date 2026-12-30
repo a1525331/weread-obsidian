@@ -31,10 +31,10 @@
 dsh plugin --profile web add /absolute/path/to/weread-obsidian
 ```
 
-GitHub 公开仓库安装（发布后替换为真实仓库）：
+GitHub 安装：
 
 ```bash
-dsh plugin --profile web add github:<owner>/<repo>
+dsh plugin --profile web add github:a1525331/weread-obsidian
 ```
 
 安装后重启目标 Harness profile，在左侧栏打开“微信读书”。

@@ -3,6 +3,14 @@
   "version": "0.1.0",
   "description": "Export WeRead statistics, reading details, highlights and reviews to Obsidian with legacy note merging.",
   "license": "MIT",
+  "homepage": "https://github.com/a1525331/weread-obsidian#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/a1525331/weread-obsidian.git"
+  },
+  "bugs": {
+    "url": "https://github.com/a1525331/weread-obsidian/issues"
+  },
   "type": "module",
   "main": "index.js",
   "engines": {
