@@ -93,13 +93,6 @@ async function readBody(req) {
 export function apply(ctx, config = {}) {
   const store = new PluginStore(resolveDataDir(config));
   const ready = store.init();
-  let admitFn = null;
-  ctx.inject(['connection'], (childCtx) => {
-    admitFn = typeof childCtx.connection?.admit === 'function'
-      ? childCtx.connection.admit.bind(childCtx.connection)
-      : null;
-    return () => { admitFn = null; };
-  });
 
   async function readKey() {
     const record = await ctx.credentials.readRecord(KEY_ID);
@@ -122,26 +115,21 @@ export function apply(ctx, config = {}) {
     concurrency: Number(config.concurrency) || 3,
   });
 
-  async function authorize(req, res) {
+  function authorize(req, res, peer) {
     if (!validRequestOrigin(req)) {
       sendJson(res, 403, { error: '只允许本机同源请求。' });
       return false;
     }
-    if (!admitFn) {
-      sendJson(res, 503, { error: 'DSH 调用方认证当前不可用。' });
+    // webServer 路由以 auth: 'required' 完成凭据校验，并把准入 Peer 作为第三个参数传入。
+    if (!peer || !peer.principal) {
+      sendJson(res, 401, { error: '需要 DSH 宿主授权。' });
       return false;
     }
-    try {
-      const admission = await admitFn(req);
-      if (!admission || typeof admission !== 'object' || 'rejection' in admission || admission.peer === undefined) {
-        sendJson(res, 401, { error: '需要 DSH 宿主授权。' });
-        return false;
-      }
-      return true;
-    } catch {
-      sendJson(res, 401, { error: 'DSH 宿主授权失败。' });
+    if (peer.principal.kind !== 'owner') {
+      sendJson(res, 403, { error: '只允许本机所有者使用。' });
       return false;
     }
+    return true;
   }
 
   async function publicState() {
@@ -225,8 +213,8 @@ export function apply(ctx, config = {}) {
     },
   };
 
-  async function handleHttp(req, res) {
-    if (!await authorize(req, res)) return;
+  async function handleHttp(req, res, peer) {
+    if (!authorize(req, res, peer)) return;
     try {
       const method = String(req.method || 'GET').toUpperCase();
       const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
@@ -244,6 +232,7 @@ export function apply(ctx, config = {}) {
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
     path: PREFIX,
+    auth: 'required',
     handler: handleHttp,
   }));
 }

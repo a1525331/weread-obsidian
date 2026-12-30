@@ -54,7 +54,7 @@ dsh plugin --profile web add github:a1525331/weread-obsidian
 - 凭据：DSH `credentials`，ID 为 `weread-obsidian/api-key`，不会写入仓库或插件配置。
 - 普通配置与快照：`$DSH_HOME/storages/weread-obsidian/`；未设置 `DSH_HOME` 时使用 `~/.dsh/storages/weread-obsidian/`。
 - 不同微信账号按 `userVid` 使用独立快照，不用旧账号数据做增量合并。
-- 所有私人数据 API 仅接受本机同源请求，并要求 DSH `connection.admit` 明确准入；无认证服务时 fail-closed。
+- 所有私人数据 API 通过 DSH `webServer` 路由 `auth: 'required'` 完成鉴权，只接受本机同源且 `peer.principal.kind === 'owner'` 的请求；未收到准入 Peer 时 fail-closed。
 - 快照和 Obsidian 文件均通过同目录临时文件原子替换。已有 Obsidian 笔记先备份，插件不会主动删除旧笔记。
 - 网络请求只发往微信读书官方 Agent Gateway。
 
