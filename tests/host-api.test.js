@@ -160,9 +160,26 @@ test('书城搜索接口校验参数并携带 context 与 scope', async (t) => {
   const { route, request, credentials } = await setup(t);
   credentials.set('weread-obsidian/api-key', { kind: 'api-key', key: 'wrk-secret-12345678' });
   const previousFetch = globalThis.fetch;
-  let captured;
+  const calls = [];
   globalThis.fetch = async (_url, init) => {
-    captured = JSON.parse(init.body);
+    const body = JSON.parse(init.body);
+    calls.push(body);
+    if (body.api_name === '/book/info') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          bookId: body.bookId,
+          title: '三体',
+          intro: '一部科幻经典。',
+          publisher: '重庆出版社',
+          category: '科幻',
+          newRating: 930,
+          newRatingCount: 293405,
+          readerLink: 'https://weread.qq.com/web/reader/1',
+        }),
+      };
+    }
     return {
       ok: true,
       status: 200,
@@ -178,14 +195,113 @@ test('书城搜索接口校验参数并携带 context 与 scope', async (t) => {
   const res = response();
   await route.handler(request('search', '127.0.0.1:3080', { url: '/api/weread-obsidian/search?keyword=%E4%B8%89%E4%BD%93&scope=10&maxIdx=15' }), res, owner);
   assert.equal(res.status, 200);
-  assert.equal(captured.api_name, '/store/search');
-  assert.equal(captured.keyword, '三体');
-  assert.equal(captured.scope, 10);
-  assert.equal(captured.maxIdx, 15);
-  assert.match(captured.context, /三体/);
+  const searchCall = calls.find((item) => item.api_name === '/store/search');
+  assert.ok(searchCall);
+  assert.equal(searchCall.keyword, '三体');
+  assert.equal(searchCall.scope, 10);
+  assert.equal(searchCall.maxIdx, 15);
+  assert.match(searchCall.context, /三体/);
+  assert.ok(calls.some((item) => item.api_name === '/book/info' && item.bookId === '1'));
   const payload = JSON.parse(res.body);
   assert.equal(payload.hasMore, true);
-  assert.equal(payload.results[0].books[0].bookInfo.title, '三体');
+  const bookInfo = payload.results[0].books[0].bookInfo;
+  assert.equal(bookInfo.title, '三体');
+  assert.equal(bookInfo.intro, '一部科幻经典。');
+  assert.equal(bookInfo.publisher, '重庆出版社');
+  assert.equal(bookInfo.newRating, 930);
+  assert.equal(bookInfo.readerLink, 'https://weread.qq.com/web/reader/1');
+});
+
+test('书城搜索已有出版社、简介、分类与评分时不再逐本调用 /book/info', async (t) => {
+  const { route, request, credentials } = await setup(t);
+  credentials.set('weread-obsidian/api-key', { kind: 'api-key', key: 'wrk-secret-12345678' });
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push(body.api_name);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        hasMore: 0,
+        results: [{
+          title: '电子书',
+          scope: 17,
+          books: [{
+            newRating: 950,
+            readingCount: 386000,
+            bookInfo: {
+              bookId: '1',
+              title: '红楼梦',
+              intro: '古典名著。',
+              publisher: '人民文学出版社',
+              category: '文学',
+              readerLink: 'https://weread.qq.com/web/reader/1',
+            },
+          }],
+        }],
+      }),
+    };
+  };
+  t.after(() => { globalThis.fetch = previousFetch; });
+  const res = response();
+  await route.handler(request('search', '127.0.0.1:3080', { url: '/api/weread-obsidian/search?keyword=%E7%BA%A2%E6%A5%BC%E6%A2%A6' }), res, owner);
+  assert.equal(res.status, 200);
+  assert.deepEqual(calls, ['/store/search']);
+  const item = JSON.parse(res.body).results[0].books[0];
+  assert.equal(item.bookInfo.publisher, '人民文学出版社');
+  assert.equal(item.bookInfo.intro, '古典名著。');
+  assert.equal(item.newRating, 950);
+});
+
+test('阅读进度接口批量调用 /book/getprogress、合并完成状态并缓存结果', async (t) => {
+  const { route, request, credentials } = await setup(t);
+  credentials.set('weread-obsidian/api-key', { kind: 'api-key', key: 'wrk-secret-12345678' });
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push(body);
+    const progress = body.bookId === '1' ? 68 : 100;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        bookId: body.bookId,
+        book: {
+          progress,
+          readingTime: 1200,
+          updateTime: 1767000000,
+          ...(progress === 100 ? { finishTime: 1767000100 } : {}),
+        },
+      }),
+    };
+  };
+  t.after(() => { globalThis.fetch = previousFetch; });
+
+  const res = response();
+  await route.handler(request('book-progress', '127.0.0.1:3080', { url: '/api/weread-obsidian/book-progress?ids=1,2,1' }), res, owner);
+  assert.equal(res.status, 200);
+  const payload = JSON.parse(res.body).progress;
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every((item) => item.api_name === '/book/getprogress'));
+  assert.equal(payload['1'].progress, 68);
+  assert.equal(payload['1'].finished, false);
+  assert.equal(payload['1'].readingTime, 1200);
+  assert.equal(payload['1'].updateTime, 1767000000);
+  assert.equal(payload['2'].progress, 100);
+  assert.equal(payload['2'].finished, true);
+
+  const cached = response();
+  await route.handler(request('book-progress', '127.0.0.1:3080', { url: '/api/weread-obsidian/book-progress?ids=1,2' }), cached, owner);
+  assert.equal(cached.status, 200);
+  assert.equal(calls.length, 2);
+  assert.equal(JSON.parse(cached.body).progress['2'].progress, 100);
+
+  const bad = response();
+  await route.handler(request('book-progress', '127.0.0.1:3080', { url: '/api/weread-obsidian/book-progress' }), bad, owner);
+  assert.equal(bad.status, 400);
 });
 
 test('问 DSH 准备接口只带本书上下文，工作区默认在保存目录中', async (t) => {

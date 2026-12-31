@@ -72,3 +72,17 @@ test('401 不重试，避免无效请求', async () => {
   await assert.rejects(() => gateway.call({ api_name: '/user' }), /HTTP 401/);
   assert.equal(calls, 1);
 });
+
+test('单次调用可覆盖重试次数，补全类请求不会反复重试', async () => {
+  let calls = 0;
+  const gateway = new WeReadGateway({
+    apiKey: 'wrk-test-key',
+    retries: 3,
+    fetchImpl: async () => {
+      calls += 1;
+      return jsonResponse({ errmsg: 'busy' }, 503);
+    },
+  });
+  await assert.rejects(() => gateway.call({ api_name: '/book/info', bookId: '1' }, { retries: 0 }), /HTTP 503/);
+  assert.equal(calls, 1);
+});

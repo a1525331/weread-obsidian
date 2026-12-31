@@ -343,13 +343,33 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function ProgressRing({ value }) {
+    function ProgressRing({ value, status = 'reading' }) {
       const pct = Math.max(0, Math.min(100, Number(value) || 0));
+      const ringStatus = status === 'finished' || status === 'unread' ? status : 'reading';
       return h('span', {
-        className: 'wob-ring',
+        className: `wob-ring ring-${ringStatus}`,
         style: { '--wob-ring': `${pct * 3.6}deg` },
         'aria-label': `阅读进度 ${Math.round(pct)}%`,
       }, h('span', { className: 'wob-ring-value' }, `${Math.round(pct)}%`));
+    }
+
+    function bookProgress(book) {
+      if (!book || typeof book !== 'object') return 0;
+      const raw = book.readingProgress ?? book.progress?.progress ?? book.progress ?? 0;
+      const value = Number(raw);
+      return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0;
+    }
+
+    function bookReadingState(book) {
+      const progress = bookProgress(book);
+      const finished = Boolean(book?.readingFinished) || Number(book?.finishReading) === 1 || progress >= 100;
+      if (finished) return { progress: 100, status: 'finished', label: '已读完' };
+      if (progress > 0) return { progress, status: 'reading', label: '在读' };
+      return { progress: 0, status: 'unread', label: '未读' };
+    }
+
+    function bookReadDate(book) {
+      return localDate(book?.progressUpdateTime || book?.readUpdateTime || 0);
     }
 
     function byRecentReading(left, right) {
@@ -360,13 +380,19 @@ window.__ModuleLoader__.load({
     function ReadingNow({ shelf, onOpenBook }) {
       const books = Array.isArray(shelf?.data?.books) ? shelf.data.books : [];
       const active = books
-        .filter((book) => Number(book.finishReading) !== 1)
+        .filter((book) => bookReadingState(book).status !== 'finished')
         .sort(byRecentReading)
         .slice(0, 3);
       if (!active.length) return null;
       return h(Section, { title: '正在读', meta: `最近阅读 ${active.length} 本` },
         h('div', { className: 'wob-now-list' }, active.map((book) => {
-          const progress = Math.max(0, Math.min(100, Number(book.readingProgress ?? book.progress ?? 0) || 0));
+          const state = bookReadingState(book);
+          const date = bookReadDate(book);
+          const meta = [
+            book.author || '未知作者',
+            state.status === 'finished' ? state.label : (state.progress > 0 ? `已读 ${Math.round(state.progress)}%` : state.label),
+            date ? `最近阅读 ${date}` : '',
+          ].filter(Boolean).join(' · ');
           return h('div', { className: 'wob-now-row', key: book.bookId || book.title },
             h('button', {
               type: 'button',
@@ -377,10 +403,10 @@ window.__ModuleLoader__.load({
               h(BookCoverMemo, { book }),
               h('span', { className: 'wob-now-info' },
                 h('span', { className: 'wob-now-title' }, book.title || '未知书名'),
-                h('span', { className: 'wob-now-meta' }, [book.author || '未知作者', progress > 0 ? `已读 ${Math.round(progress)}%` : '尚未开始'].join(' · ')),
+                h('span', { className: 'wob-now-meta' }, meta),
               ),
             ),
-            h('span', { className: 'wob-now-side' }, progress > 0 ? h(ProgressRing, { value: progress }) : null),
+            h('span', { className: 'wob-now-side' }, h(ProgressRing, { value: state.progress, status: state.status })),
             h('button', { type: 'button', className: 'wob-now-continue', onClick: () => onOpenBook(book) }, '继续阅读'),
           );
         })),
@@ -621,7 +647,7 @@ window.__ModuleLoader__.load({
     }
 
     function ratingText(book) {
-      const value = Number(book?.newRating);
+      const value = Number(book?.newRating ?? book?.bookInfo?.newRating);
       return Number.isFinite(value) && value > 0 ? (value / 10).toFixed(1) : '';
     }
 
@@ -653,8 +679,10 @@ window.__ModuleLoader__.load({
         () => (sortMode === 'shelf' ? books : [...books].sort(byRecentReading)),
         [books, sortMode],
       );
+      const fetchedAt = data?.fetchedAt || '';
       const [page, setPage] = useState(1);
-      useEffect(() => { setPage(1); }, [data, sortMode]);
+      // 进度分批合并会替换 data 引用但保留 fetchedAt，只有重新加载书架或切换排序才回到第 1 页。
+      useEffect(() => { setPage(1); }, [fetchedAt, sortMode]);
       const totalPages = Math.max(1, Math.ceil(sortedBooks.length / pageSize));
       useEffect(() => {
         setPage((current) => Math.min(current, totalPages));
@@ -700,8 +728,8 @@ window.__ModuleLoader__.load({
         ),
         books.length ? h(React.Fragment, null,
           h('div', { className: 'wob-lib-grid' }, visibleBooks.map((book, index) => {
-            const progress = Math.max(0, Math.min(100, Number(book.readingProgress ?? book.progress ?? 0) || 0));
-            const finished = Number(book.finishReading) === 1;
+            const state = bookReadingState(book);
+            const date = bookReadDate(book);
             return h('button', {
               type: 'button',
               className: 'wob-lib-card',
@@ -713,16 +741,15 @@ window.__ModuleLoader__.load({
               h('span', { className: 'wob-lib-info' },
                 h('span', { className: 'wob-lib-title' }, book.title || '未知书名'),
                 h('span', { className: 'wob-lib-author' }, book.author || '未知作者'),
+                date ? h('span', { className: 'wob-lib-date' }, `最近阅读 ${date}`) : null,
                 h('span', { className: 'wob-lib-tags' },
-                  finished ? h('span', { className: 'wob-lib-tag strong' }, '已读完') : (progress > 0 ? h('span', { className: 'wob-lib-tag strong' }, '在读') : null),
+                  h('span', { className: `wob-lib-tag${state.status === 'unread' ? '' : ' strong'}` }, state.label),
                   book.category ? h('span', { className: 'wob-lib-tag' }, book.category) : null,
                   Number(book.secret) === 1 ? h('span', { className: 'wob-lib-tag' }, '私密') : null,
                   Number(book.isTop) === 1 ? h('span', { className: 'wob-lib-tag' }, '置顶') : null,
                 ),
               ),
-              h('span', { className: 'wob-lib-side' }, progress > 0
-                ? h(ProgressRing, { value: progress })
-                : (finished ? null : h('span', { className: 'wob-lib-zero' }, '0%'))),
+              h('span', { className: 'wob-lib-side' }, h(ProgressRing, { value: state.progress, status: state.status })),
             );
           })),
           h('nav', { className: 'wob-shelf-pager', 'aria-label': '书架分页' },
@@ -789,9 +816,21 @@ window.__ModuleLoader__.load({
             group.books.length ? h('span', { className: 'wob-meta' }, `${group.books.length} 本`) : null,
           ),
           h('div', { className: 'wob-search-list' }, group.books.map((item, index) => {
-            const info = item?.bookInfo || {};
-            const rating = ratingText(item);
-            const readers = readingCountText(item?.readingCount);
+            const rawInfo = item?.bookInfo && typeof item.bookInfo === 'object' ? item.bookInfo : {};
+            const info = {
+              ...rawInfo,
+              title: rawInfo.title || item?.title || '',
+              author: rawInfo.author || item?.author || '',
+              cover: rawInfo.cover || item?.cover || '',
+              intro: rawInfo.intro || item?.intro || '',
+              publisher: rawInfo.publisher || item?.publisher || '',
+              category: rawInfo.category || item?.category || '',
+              newRating: Number(rawInfo.newRating) > 0 ? rawInfo.newRating : item?.newRating,
+              readerLink: rawInfo.readerLink || item?.readerLink || '',
+              deepLink: rawInfo.deepLink || item?.deepLink || '',
+            };
+            const rating = ratingText(info);
+            const readers = readingCountText(item?.readingCount ?? rawInfo.readingCount);
             const canOpen = Boolean(info.readerLink || info.deepLink);
             const inShelf = shelfSet.has(String(info.bookId || ''));
             return h('button', {
@@ -1199,6 +1238,9 @@ window.__ModuleLoader__.load({
       const searchRequestRef = useRef(0);
       searchRef.current = search;
       const snapshot = data?.snapshot;
+      const snapshotRef = useRef(null);
+      snapshotRef.current = snapshot;
+      const progressRoundRef = useRef(0);
       const status = data?.status || {};
       const configured = Boolean(data?.configured);
 
@@ -1235,15 +1277,98 @@ window.__ModuleLoader__.load({
       }, [applyState]);
 
       useEffect(() => { load(); }, [load]);
+      const applyBookProgress = useCallback((progressMap) => {
+        if (!progressMap) return;
+        setShelf((prev) => {
+          if (!prev.data) return prev;
+          const books = Array.isArray(prev.data.books) ? prev.data.books : [];
+          let changed = false;
+          const nextBooks = books.map((book) => {
+            const id = String(book?.bookId || '');
+            const item = progressMap[id];
+            if (!item || item.error) return book;
+            const nextProgress = Math.max(0, Math.min(100, Number(item.progress) || 0));
+            const nextFinished = Boolean(item.finished);
+            const nextUpdate = Number(item.updateTime) || 0;
+            const nextReadingTime = Number(item.readingTime) || 0;
+            if (Number(book.readingProgress) === nextProgress
+              && Boolean(book.readingFinished) === nextFinished
+              && Number(book.progressUpdateTime || 0) === nextUpdate
+              && Number(book.readingTime || 0) === nextReadingTime) return book;
+            changed = true;
+            return {
+              ...book,
+              readingProgress: nextProgress,
+              readingFinished: nextFinished,
+              progressUpdateTime: nextUpdate,
+              readingTime: nextReadingTime,
+            };
+          });
+          return changed ? { ...prev, data: { ...prev.data, books: nextBooks } } : prev;
+        });
+      }, []);
+      const seedNotebookProgress = useCallback(() => {
+        const notebooks = Array.isArray(snapshotRef.current?.notebooks) ? snapshotRef.current.notebooks : [];
+        if (!notebooks.length) return;
+        const progressMap = {};
+        for (const item of notebooks) {
+          const id = String(item?.bookId || '');
+          const value = Number(item?.readingProgress);
+          if (!id || !Number.isFinite(value)) continue;
+          progressMap[id] = {
+            progress: Math.max(0, Math.min(100, value)),
+            finished: value >= 100,
+            updateTime: 0,
+            readingTime: 0,
+          };
+        }
+        if (Object.keys(progressMap).length) applyBookProgress(progressMap);
+      }, [applyBookProgress]);
+      const fillBookProgress = useCallback(async (books, round) => {
+        const ordered = [...books].sort((left, right) => {
+          const leftFinished = bookReadingState(left).status === 'finished';
+          const rightFinished = bookReadingState(right).status === 'finished';
+          if (leftFinished !== rightFinished) return leftFinished ? 1 : -1;
+          return byRecentReading(left, right);
+        });
+        const ids = [];
+        const seen = new Set();
+        for (const book of ordered) {
+          const id = String(book?.bookId || '');
+          if (!id || seen.has(id)) continue;
+          seen.add(id);
+          ids.push(id);
+        }
+        for (let start = 0; start < ids.length;) {
+          if (progressRoundRef.current !== round) return;
+          // 首批只取最近几本（覆盖“正在读”），其余按 20 本一批补全，避免首屏进度等待过久。
+          const size = start === 0 ? Math.min(4, ids.length) : 20;
+          const chunk = ids.slice(start, start + size);
+          start += size;
+          try {
+            const result = await api(`book-progress?ids=${encodeURIComponent(chunk.join(','))}`);
+            if (progressRoundRef.current !== round) return;
+            applyBookProgress(result?.progress || {});
+          } catch { /* 单批失败不阻断其他批次；卡片保留已取到的进度 */ }
+        }
+      }, [applyBookProgress]);
       const loadShelf = useCallback(async (force = false) => {
+        const round = ++progressRoundRef.current;
         setShelf((prev) => ({ ...prev, loading: true, error: '' }));
         try {
           const result = await api(force === true ? 'shelf?refresh=1' : 'shelf');
+          if (round !== progressRoundRef.current) return;
           setShelf({ loading: false, loaded: true, error: '', data: result });
+          const books = Array.isArray(result?.books) ? result.books : [];
+          if (books.length) {
+            seedNotebookProgress();
+            void fillBookProgress(books, round);
+          }
         } catch (err) {
+          if (round !== progressRoundRef.current) return;
           setShelf((prev) => ({ ...prev, loading: false, loaded: true, error: err.message }));
         }
-      }, []);
+      }, [fillBookProgress, seedNotebookProgress]);
       useEffect(() => {
         if (!configured || shelf.loaded || shelf.loading) return;
         loadShelf();
@@ -1288,15 +1413,19 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const saveKey = () => action('key', async () => {
-        await api('key', { method: 'POST', body: JSON.stringify({ key: keyInput }) });
-        setKeyInput('');
-        setShelf({ loading: false, loaded: false, error: '', data: null });
-        setSearch({ keyword: '', scope: 10, loading: false, error: '', results: [], hasMore: false, searched: false, maxIdx: 0, page: 1, pages: [] });
-      }, 'API Key 已校验并保存；阅读窗口使用独立微信登录，不受 Key 切换影响。');
+      const saveKey = () => {
+        progressRoundRef.current += 1;
+        return action('key', async () => {
+          await api('key', { method: 'POST', body: JSON.stringify({ key: keyInput }) });
+          setKeyInput('');
+          setShelf({ loading: false, loaded: false, error: '', data: null });
+          setSearch({ keyword: '', scope: 10, loading: false, error: '', results: [], hasMore: false, searched: false, maxIdx: 0, page: 1, pages: [] });
+        }, 'API Key 已校验并保存；阅读窗口使用独立微信登录，不受 Key 切换影响。');
+      };
 
       const removeKey = () => {
         if (!window.confirm('确定解绑当前 API Key 吗？已有本地快照不会被删除。')) return;
+        progressRoundRef.current += 1;
         setShelf({ loading: false, loaded: false, error: '', data: null });
         setSearch({ keyword: '', scope: 10, loading: false, error: '', results: [], hasMore: false, searched: false, maxIdx: 0, page: 1, pages: [] });
         action('key', () => api('key', { method: 'DELETE' }), '已解绑 API Key。');
@@ -1972,6 +2101,7 @@ window.__ModuleLoader__.load({
       .wob-lib-info{display:grid;gap:3px;min-width:0;align-content:start}
       .wob-lib-title{font-size:13px;font-weight:800;color:var(--wob-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .wob-lib-author{font-size:12px;color:var(--wob-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .wob-lib-date{font-size:11px;color:var(--wob-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .wob-lib-tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:2px}
       .wob-lib-tag{padding:1px 6px;border-radius:999px;background:var(--wob-pill-bg);color:var(--wob-pill-text);font-size:11px;white-space:nowrap}
       .wob-lib-tag.strong{font-weight:700}
@@ -2296,7 +2426,7 @@ window.__ModuleLoader__.load({
       .wob-root .wob-hour-axis span:nth-child(7){left:25%}
       .wob-root .wob-hour-axis span:nth-child(13){left:50%}
       .wob-root .wob-hour-axis span:nth-child(19){left:75%}
-      .wob-root .wob-lib-side{display:grid;place-items:center;flex:none;width:40px}
+      .wob-root .wob-lib-side{display:grid;place-items:center;flex:none;width:40px;align-self:center}
       .wob-root .wob-lib-side .wob-ring{width:40px;height:40px}
       .wob-root .wob-lib-side .wob-ring::before{inset:4px}
       .wob-root .wob-lib-side .wob-ring-value{font-size:12px;font-weight:700;font-family:var(--wob-font-ui)}
@@ -2602,11 +2732,11 @@ window.__ModuleLoader__.load({
       .wob-root[data-theme="cards"] .wob-btn.subtle{color:var(--wob-subtle-text,#33415c)}
       .wob-root[data-theme="cards"] .wob-btn.subtle:hover:not(:disabled){border-color:var(--wob-hover-line,#86aeff)}
 
-      /* 轻量模式：平面细线头部；配置条浅底、页签下划线、状态并入页签行 */
-      .wob-root[data-theme="native"] .wob-head{margin:0 -22px;background:var(--wob-surface);border-bottom:1px solid var(--wob-line);border-radius:0}
-      .wob-root[data-theme="native"] .wob-head .wob-config-strip{padding:0 22px;background:var(--wob-surface-soft);border-bottom:1px solid var(--wob-line)}
-      .wob-root[data-theme="native"] .wob-head .wob-config-panel{padding:14px 22px 16px;background:var(--wob-surface)}
-      .wob-root[data-theme="native"] .wob-main-tabbar{padding:0 22px;min-height:44px;gap:4px 16px}
+      /* 轻量模式：平面细线头部；配置条、页签与内容同底色，仅保留细线分隔，避免形成独立色块 */
+      .wob-root[data-theme="native"] .wob-head{margin:0;background:transparent;border-bottom:0;border-radius:0}
+      .wob-root[data-theme="native"] .wob-head .wob-config-strip{padding:0;background:transparent;border-bottom:1px solid var(--wob-line)}
+      .wob-root[data-theme="native"] .wob-head .wob-config-panel{padding:14px 0 16px;background:transparent}
+      .wob-root[data-theme="native"] .wob-main-tabbar{padding:0;min-height:44px;gap:4px 16px;background:transparent;border-bottom:1px solid var(--wob-line)}
       .wob-root[data-theme="native"] .wob-statusbar{padding:0;border:0}
       .wob-root[data-theme="native"] .wob-style-btn.on{background:var(--wob-tab-active-bg)}
       .wob-root[data-theme="native"] .wob-shell{padding-top:14px}
@@ -2667,15 +2797,28 @@ window.__ModuleLoader__.load({
         .wob-root[data-theme="cards"] .wob-search-list{grid-template-columns:1fr}
         .wob-root[data-theme="native"] .wob-topbar-inner{padding:10px 14px}
         .wob-root[data-theme="native"] .wob-shell{padding:12px 14px 32px}
-        .wob-root[data-theme="native"] .wob-head{margin:0 -14px}
-        .wob-root[data-theme="native"] .wob-head .wob-config-strip{padding:0 14px}
-        .wob-root[data-theme="native"] .wob-head .wob-config-panel{padding:14px 14px 16px}
-        .wob-root[data-theme="native"] .wob-main-tabbar{padding:0 14px}
+        .wob-root[data-theme="native"] .wob-head{margin:0}
+        .wob-root[data-theme="native"] .wob-head .wob-config-strip{padding:0}
+        .wob-root[data-theme="native"] .wob-head .wob-config-panel{padding:14px 0 16px}
+        .wob-root[data-theme="native"] .wob-main-tabbar{padding:0}
         .wob-root[data-theme="native"] .wob-overview-lead{display:block;padding:4px 0 14px}
         .wob-root[data-theme="native"] .wob-overview-lead h2{font-size:24px}
         .wob-root[data-theme="native"] .wob-recommend-grid{grid-template-columns:1fr}
         .wob-root[data-theme="native"] .wob-search-bar{flex-direction:column}
       }
+
+      /* 阅读进度环（方案 B）：状态色徽章环；在读蓝、已读完绿、未读灰，直径统一 44px */
+      .wob-root .wob-ring{width:44px;height:44px;background:conic-gradient(var(--wob-ring-arc,var(--wob-accent)) var(--wob-ring,0deg),var(--wob-ring-track,var(--wob-line)) 0)}
+      .wob-root .wob-ring::before{inset:4px;background:var(--wob-ring-bg,var(--wob-card-bg))}
+      .wob-root .wob-ring-value{color:var(--wob-ring-text,var(--wob-text));font-size:12px;font-weight:700;font-variant-numeric:tabular-nums}
+      .wob-root .wob-ring.ring-reading{--wob-ring-arc:#2f6feb;--wob-ring-track:#dbe5f7;--wob-ring-bg:#eef4ff;--wob-ring-text:#1f56b8}
+      .wob-root .wob-ring.ring-finished{--wob-ring-arc:#2f9e67;--wob-ring-track:#d7ece0;--wob-ring-bg:#eaf6ef;--wob-ring-text:#1f7a4d}
+      .wob-root .wob-ring.ring-unread{--wob-ring-arc:#c5ccd6;--wob-ring-track:#eef1f5;--wob-ring-bg:transparent;--wob-ring-text:#6b7280}
+      .wob-root .wob-lib-side{width:44px}
+      .wob-root .wob-lib-side .wob-ring{width:44px;height:44px}
+      :is(body[data-ds-dark-theme], html[data-ds-dark-theme], html[data-theme="dark"], body[data-theme="dark"]) .wob-root .wob-ring.ring-reading{--wob-ring-arc:#7fb1ff;--wob-ring-track:#31405a;--wob-ring-bg:#1d2b45;--wob-ring-text:#b6d2ff}
+      :is(body[data-ds-dark-theme], html[data-ds-dark-theme], html[data-theme="dark"], body[data-theme="dark"]) .wob-root .wob-ring.ring-finished{--wob-ring-arc:#5cc593;--wob-ring-track:#234237;--wob-ring-bg:#18342b;--wob-ring-text:#96e3bd}
+      :is(body[data-ds-dark-theme], html[data-ds-dark-theme], html[data-theme="dark"], body[data-theme="dark"]) .wob-root .wob-ring.ring-unread{--wob-ring-arc:#556172;--wob-ring-track:#2c323d;--wob-ring-bg:transparent;--wob-ring-text:#8b93a3}
 
       /* 禁用与焦点状态放在最后，覆盖各主题的常规态 */
       .wob-root[data-theme] .wob-btn:disabled{opacity:1;background:var(--wob-surface-soft);border-color:var(--wob-line);color:var(--wob-faint);cursor:not-allowed;box-shadow:none;transform:none}

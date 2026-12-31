@@ -33,6 +33,20 @@ function errorText(error) {
   return error?.message || String(error);
 }
 
+async function mapLimit(items, limit, worker) {
+  const output = new Array(items.length);
+  let cursor = 0;
+  async function run() {
+    while (cursor < items.length) {
+      const index = cursor;
+      cursor += 1;
+      output[index] = await worker(items[index], index);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
+  return output;
+}
+
 function maskKey(key) {
   if (!key) return '';
   return key.length > 12 ? `wrk-••••${key.slice(-4)}` : 'wrk-••••';
@@ -130,14 +144,81 @@ export function apply(ctx, config = {}) {
   let readerAskSeq = 0;
   const SHELF_CACHE_TTL = 30 * 1000;
   const SEARCH_CACHE_TTL = 5 * 60 * 1000;
+  const BOOK_PROGRESS_TTL = 5 * 60 * 1000;
+  const BOOK_INFO_TTL = 6 * 60 * 60 * 1000;
   const shelfCache = { data: null, at: 0 };
   const searchCache = new Map();
+  const bookProgressCache = new Map();
+  const bookInfoCache = new Map();
 
   function invalidateCaches({ asks = false } = {}) {
     shelfCache.data = null;
     shelfCache.at = 0;
     searchCache.clear();
+    bookProgressCache.clear();
+    bookInfoCache.clear();
     if (asks) askQueue.clear();
+  }
+
+  function bookInfoNeedsFill(info, item = {}) {
+    const rating = Number(info?.newRating) > 0 ? Number(info.newRating) : Number(item?.newRating);
+    return !info?.intro || !info?.publisher || !info?.category || !(rating > 0)
+      || (!info?.readerLink && !info?.deepLink);
+  }
+
+  async function enrichSearchResults(gateway, results) {
+    if (!Array.isArray(results) || !results.length) return [];
+    const ids = [];
+    const seen = new Set();
+    for (const group of results) {
+      for (const item of group?.books || []) {
+        const info = item?.bookInfo && typeof item.bookInfo === 'object' ? item.bookInfo : {};
+        const bookId = String(info.bookId || item?.bookId || '');
+        if (!bookId || seen.has(bookId) || !bookInfoNeedsFill(info, item)) continue;
+        seen.add(bookId);
+        ids.push(bookId);
+      }
+    }
+    const infos = new Map();
+    await mapLimit(ids, 6, async (bookId) => {
+      const cached = bookInfoCache.get(bookId);
+      if (cached && Date.now() - cached.at < BOOK_INFO_TTL) {
+        infos.set(bookId, cached.value);
+        return;
+      }
+      try {
+        const value = await gateway.call({ api_name: '/book/info', bookId }, { timeoutMs: 8000, retries: 0 });
+        if (value && typeof value === 'object') {
+          infos.set(bookId, value);
+          bookInfoCache.set(bookId, { at: Date.now(), value });
+          if (bookInfoCache.size > 800) bookInfoCache.delete(bookInfoCache.keys().next().value);
+        }
+      } catch { /* 补全失败时保留搜索结果原有字段 */ }
+    });
+    if (!infos.size) return results;
+    return results.map((group) => ({
+      ...group,
+      books: (Array.isArray(group?.books) ? group.books : []).map((item) => {
+        const info = item?.bookInfo && typeof item.bookInfo === 'object' ? item.bookInfo : {};
+        const bookId = String(info.bookId || item?.bookId || '');
+        const extra = infos.get(bookId);
+        if (!extra) return item;
+        const merged = { ...info };
+        for (const key of [
+          'title', 'author', 'cover', 'intro', 'publisher', 'publishTime', 'isbn', 'category',
+          'translator', 'wordCount', 'newRating', 'newRatingCount', 'newRatingDetail', 'readerLink', 'deepLink',
+        ]) {
+          if (merged[key] === undefined || merged[key] === null || merged[key] === '') {
+            if (extra[key] !== undefined && extra[key] !== null && extra[key] !== '') merged[key] = extra[key];
+          }
+        }
+        if (!(Number(merged.newRating) > 0)) {
+          const rating = [extra.newRating, item?.newRating, info.newRating].find((value) => Number(value) > 0);
+          if (rating !== undefined) merged.newRating = rating;
+        }
+        return { ...item, bookInfo: merged };
+      }),
+    }));
   }
 
   function workspacePathFor(settings) {
@@ -342,6 +423,7 @@ export function apply(ctx, config = {}) {
     'GET shelf': async (req, res) => {
       const url = new URL(req.url || '/', 'http://127.0.0.1');
       const forceRefresh = url.searchParams.get('refresh') === '1';
+      if (forceRefresh) bookProgressCache.clear();
       if (!forceRefresh && shelfCache.data && Date.now() - shelfCache.at < SHELF_CACHE_TTL) {
         return sendJson(res, 200, { ...shelfCache.data, cached: true });
       }
@@ -369,6 +451,49 @@ export function apply(ctx, config = {}) {
       }
     },
 
+    // 书架真实阅读进度按批取 /book/getprogress；书架接口本身只带 finishReading。
+    'GET book-progress': async (req, res) => {
+      const url = new URL(req.url || '/', 'http://127.0.0.1');
+      const ids = [...new Set(String(url.searchParams.get('ids') || '')
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean))].slice(0, 80);
+      if (!ids.length) return sendJson(res, 400, { error: '缺少书籍 ID。' });
+      const gateway = await requireGateway(res);
+      if (!gateway) return;
+      try {
+        const progress = {};
+        await mapLimit(ids, 4, async (bookId) => {
+          const cached = bookProgressCache.get(bookId);
+          if (cached && Date.now() - cached.at < BOOK_PROGRESS_TTL) {
+            progress[bookId] = cached.value;
+            return;
+          }
+          try {
+            const raw = await gateway.call({ api_name: '/book/getprogress', bookId }, { timeoutMs: 8000, retries: 0 });
+            const book = raw && typeof raw.book === 'object' && raw.book ? raw.book : {};
+            const percent = Number(book.progress);
+            const value = {
+              bookId,
+              progress: Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : 0,
+              readingTime: Number(book.readingTime ?? book.recordReadingTime ?? 0) || 0,
+              updateTime: Number(book.updateTime) || 0,
+              finishTime: Number(book.finishTime) || 0,
+              finished: (Number.isFinite(percent) && percent >= 100) || Number(book.finishTime) > 0,
+            };
+            bookProgressCache.set(bookId, { at: Date.now(), value });
+            progress[bookId] = value;
+          } catch (error) {
+            progress[bookId] = { bookId, error: errorText(error) };
+          }
+        });
+        while (bookProgressCache.size > 800) bookProgressCache.delete(bookProgressCache.keys().next().value);
+        return sendJson(res, 200, { progress });
+      } catch (error) {
+        return gatewayFailure(res, error);
+      }
+    },
+
     'GET search': async (req, res) => {
       const url = new URL(req.url || '/', 'http://127.0.0.1');
       const keyword = String(url.searchParams.get('keyword') || '').trim().slice(0, 120);
@@ -389,12 +514,13 @@ export function apply(ctx, config = {}) {
       if (maxIdx) payload.maxIdx = maxIdx;
       try {
         const data = await gateway.call(payload, { context: `书城搜索：${keyword}` });
+        const results = await enrichSearchResults(gateway, Array.isArray(data.results) ? data.results : []);
         const responsePayload = {
           keyword,
           scope,
           maxIdx,
           hasMore: Boolean(data.hasMore),
-          results: Array.isArray(data.results) ? data.results : [],
+          results,
         };
         searchCache.set(cacheKey, { at: Date.now(), payload: responsePayload });
         if (searchCache.size > 40) searchCache.delete(searchCache.keys().next().value);
@@ -528,6 +654,8 @@ export function apply(ctx, config = {}) {
         shelfCache.data = null;
         shelfCache.at = 0;
         searchCache.clear();
+        bookProgressCache.clear();
+        bookInfoCache.clear();
         if (String(previous.currentUserVid || '') !== String(result.snapshot?.profile?.userVid || '')) {
           askQueue.clear();
         }
