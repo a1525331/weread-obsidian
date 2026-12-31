@@ -39,7 +39,13 @@ async function setup(t, options = {}) {
       return undefined;
     },
   };
-  apply(ctx, { dataDir, skillVersion: '1.0.7', ...(options.config || {}) });
+  apply(ctx, {
+    dataDir,
+    skillVersion: '1.0.7',
+    gatewayFetch: (url, init) => globalThis.fetch(url, init),
+    cookieFallback: false,
+    ...(options.config || {}),
+  });
   // apply() 内的 store.init() 是 fire-and-forget；先让它完成，避免测试清理临时目录后
   // 仍有 mkdir 在后台执行而触发 unhandledRejection（共享进程测试时尤其明显）。
   await new Promise((resolve) => setTimeout(resolve, 20));

@@ -98,3 +98,39 @@ test('本地快照第二次保存会留下上一份备份', async (t) => {
   const backupText = await readFile(store.snapshotPaths('7').backup, 'utf8');
   assert.match(backupText, /"value": 1/);
 });
+
+test('网关 403 走登录态通道时，无兜底接口沿用上次快照且不刷错误', async (t) => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'weread-sync-fallback-'));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const store = new PluginStore(dataDir);
+  await store.init();
+  await store.saveSettings({ currentUserVid: '7', vaultPath: '' });
+  const prev = previousSnapshot();
+  prev.reading = { weekly: { totalReadTime: 3600, readDays: 1 } };
+  prev.recommend = { books: [{ bookInfo: { bookId: 'rb1' } }] };
+  await store.saveSnapshot('7', prev, 'old');
+
+  const denied = () => Object.assign(new Error('微信读书网关返回 HTTP 403'), { code: 'fallback-unsupported' });
+  const gateway = {
+    upgradeInfo: null,
+    fallbackUsed: true,
+    async call(payload) {
+      switch (payload.api_name) {
+        case '/user': return { userVid: 7, name: '测试账号' };
+        case '/user/notebooks': return { books: [notebook()], totalBookCount: 1, totalNoteCount: 2, hasMore: 0 };
+        case '/book/readinfo': throw denied();
+        case '/readdata/detail': throw denied();
+        case '/book/recommend': throw denied();
+        default: throw new Error(`未知接口 ${payload.api_name}`);
+      }
+    },
+  };
+  const manager = new SyncManager({ store, getGateway: async () => gateway, concurrency: 2, fullRefreshDays: 30 });
+  const result = await manager.sync();
+  assert.equal(result.snapshot.errors.length, 0);
+  assert.equal(result.snapshot.reading.weekly.totalReadTime, 3600);
+  assert.equal(Object.keys(result.snapshot.reading.monthly).length, 0);
+  assert.equal(result.snapshot.recommend.books[0].bookInfo.bookId, 'rb1');
+  assert.equal(result.snapshot.noteDetails[0].readInfo.readingTime, 10);
+  assert.ok(result.snapshot.notices.some((item) => item.type === 'fallback'));
+});

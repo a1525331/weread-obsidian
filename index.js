@@ -2,6 +2,8 @@ import os from 'node:os';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { WeReadGateway } from './lib/gateway.js';
+import { createGatewayFetch } from './lib/gateway-fetch.js';
+import { createCookieFallback } from './lib/cookie-fallback.js';
 import { PluginStore } from './lib/store.js';
 import { SyncManager } from './lib/sync.js';
 import { exportToObsidian } from './lib/exporter.js';
@@ -118,6 +120,8 @@ async function readBody(req) {
 export function apply(ctx, config = {}) {
   const store = new PluginStore(resolveDataDir(config));
   const ready = store.init();
+  const gatewayFetch = typeof config.gatewayFetch === 'function' ? config.gatewayFetch : createGatewayFetch();
+  let cookieFallback = null;
 
   async function readKey() {
     const record = await ctx.credentials.readRecord(KEY_ID);
@@ -130,6 +134,8 @@ export function apply(ctx, config = {}) {
       apiKey: key,
       skillVersion: config.skillVersion || '1.0.7',
       timeoutMs: Number(config.requestTimeoutMs) || 30000,
+      fetchImpl: gatewayFetch,
+      fallback: cookieFallback,
     });
   }
 
@@ -313,6 +319,10 @@ export function apply(ctx, config = {}) {
     dataDir: resolveDataDir(config),
     chromeCandidates: Array.isArray(config.chromeCandidates) ? config.chromeCandidates : undefined,
     onAsk: enqueueReaderAsk,
+  });
+  cookieFallback = config.cookieFallback === false ? null : createCookieFallback({
+    getSession: typeof config.getSessionCookies === 'function' ? config.getSessionCookies : () => reader.getSessionCookies(),
+    fetchImpl: gatewayFetch,
   });
 
   function gatewayFailure(res, error) {

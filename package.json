@@ -1,6 +1,6 @@
 {
   "name": "weread-obsidian",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Read WeRead in a dedicated window, ask DSH about the current book, and export reading statistics, highlights and reviews to Obsidian.",
   "license": "MIT",
   "homepage": "https://github.com/a1525331/weread-obsidian#readme",
@@ -27,7 +27,7 @@
     "markdown-export"
   ],
   "scripts": {
-    "check": "node --check index.js && node --check client.js && node --check lib/gateway.js && node --check lib/store.js && node --check lib/sync.js && node --check lib/exporter.js && node --check lib/reader.js && node --check lib/reader-bootstrap.js && node --check lib/ask-queue.js && node --check lib/session-keys.js && node scripts/check-package.mjs",
+    "check": "node --check index.js && node --check client.js && node --check lib/gateway.js && node --check lib/gateway-fetch.js && node --check lib/cookie-fallback.js && node --check lib/store.js && node --check lib/sync.js && node --check lib/exporter.js && node --check lib/reader.js && node --check lib/reader-bootstrap.js && node --check lib/ask-queue.js && node --check lib/session-keys.js && node scripts/check-package.mjs",
     "test": "node --test --test-isolation=none tests/*.test.js",
     "verify": "npm run check && npm test"
   },
