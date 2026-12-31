@@ -21,6 +21,19 @@ test('upgrade_info 不阻断业务数据，并记录升级提示', async () => {
   assert.equal(requestBody.skill_version, '1.0.7');
 });
 
+test('请求头里的版本号来自 package.json', async () => {
+  let userAgent = '';
+  const gateway = new WeReadGateway({
+    apiKey: 'wrk-test-key',
+    fetchImpl: async (_url, options) => {
+      userAgent = options.headers['user-agent'];
+      return jsonResponse({ errcode: 0 });
+    },
+  });
+  await gateway.call({ api_name: '/user' });
+  assert.equal(userAgent, 'weread-obsidian/0.2.0');
+});
+
 test('推荐接口自动携带 context，且移除其中的凭据', async () => {
   let requestBody;
   const gateway = new WeReadGateway({

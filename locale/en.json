@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "WeRead for Obsidian",
-    "description": "Export WeRead statistics, per-book reading details, highlights and reviews to Obsidian while preserving handwritten notes.",
-    "detail": "A native DSH panel with account-scoped snapshots, incremental sync, three-way concurrency, legacy-compatible book notes and a reading overview."
+    "title": "WXR•DSH · Reading & Obsidian",
+    "description": "Read WeRead in a dedicated window, ask DSH about the current book, and export reading statistics, per-book details, highlights and reviews to Obsidian.",
+    "detail": "Shelf and store search, a dedicated WeRead reader window, account- and bookId-scoped ask-DSH sessions, an open ask-DSH session in the main panel, account-scoped snapshots, incremental sync, plus legacy-compatible book notes and a reading overview."
   }
 }
