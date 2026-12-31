@@ -31,7 +31,7 @@ test('请求头里的版本号来自 package.json', async () => {
     },
   });
   await gateway.call({ api_name: '/user' });
-  assert.equal(userAgent, 'weread-obsidian/0.2.1');
+  assert.equal(userAgent, 'weread-obsidian/0.2.2');
 });
 
 test('推荐接口自动携带 context，且移除其中的凭据', async () => {

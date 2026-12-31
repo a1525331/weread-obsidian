@@ -147,4 +147,6 @@ test('浏览器模块注册 sidebar.panellist 与 main', async () => {
   assert.match(source, /html\[data-theme="dark"\], body\[data-theme="dark"\]\) \.wob-root \.wob-ring\.ring-finished\{--wob-ring-arc:#5cc593/);
   assert.match(source, /html\[data-theme="dark"\], body\[data-theme="dark"\]\) \.wob-root \.wob-ring\.ring-unread\{--wob-ring-arc:#556172/);
   assert.match(source, /\.wob-root \.wob-lib-side\{width:44px\}/);
+  assert.match(source, /result\?\.cancelled/);
+  assert.match(source, /已取消登录，阅读窗口已关闭。/);
 });

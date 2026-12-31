@@ -1463,7 +1463,12 @@ window.__ModuleLoader__.load({
         }
         const title = info.title || '书籍';
         try {
-          await api('reader', { method: 'POST', body: JSON.stringify({ url, title }) });
+          const result = await api('reader', { method: 'POST', body: JSON.stringify({ url, title }) });
+          if (result?.cancelled) {
+            setError('');
+            setMessage('已取消登录，阅读窗口已关闭。');
+            return;
+          }
           setError('');
           setMessage(`已在阅读窗口打开《${title}》`);
         } catch (err) {

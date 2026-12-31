@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -192,6 +193,7 @@ test('阅读器只复用本 profile 的调试端口，页面消失后停止轮�
     closed: false,
     async send(method) {
       if (method === 'Runtime.evaluate') return { result: { value: '{"asks":[],"navs":[],"close":false,"location":{"url":"https://weread.qq.com/web/reader/abc","bookId":"12345","title":"测试书","author":"测试作者","chapter":"第一章"}}' } };
+      if (method === 'Network.getCookies') return { cookies: [{ name: 'wr_skey', value: 'test' }, { name: 'wr_vid', value: '1' }] };
       return {};
     },
     close() { this.closed = true; },
@@ -227,5 +229,125 @@ test('阅读器只复用本 profile 的调试端口，页面消失后停止轮�
   const stoppedAt = listCalls;
   await new Promise((resolve) => setTimeout(resolve, 40));
   assert.equal(listCalls, stoppedAt, '页面消失后不应继续轮询');
+  await reader.close();
+});
+
+async function setupLoginFlow(t, { initialLogin = false, loginAfterPolls = Infinity, closeDuringScan = false } = {}) {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'weread-reader-login-'));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const profileDir = path.join(dataDir, 'chrome-reader-profile');
+  const port = 48010;
+  const targetUrl = 'https://weread.qq.com/web/reader/login-flow';
+  const navigations = [];
+  const bounds = [];
+  const argsSeen = [];
+  let closed = false;
+  let cookiePolls = 0;
+  let qrVisible = false;
+  let loginClicks = 0;
+  const pages = [{
+    id: 'PAGE_LOGIN',
+    type: 'page',
+    url: 'data:text/html,%3Chtml%3E%3C%2Fhtml%3E',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:48011/page',
+  }];
+  const spawnImpl = (command, args) => {
+    argsSeen.push(args);
+    mkdirSync(profileDir, { recursive: true });
+    writeFileSync(path.join(profileDir, 'DevToolsActivePort'), `${port}\n/devtools/browser/owned-login\n`);
+    return { pid: 4321, unref() {} };
+  };
+  const fetchImpl = async (url) => {
+    if (String(url).endsWith('/json/version')) {
+      return {
+        ok: true,
+        json: async () => ({ Browser: 'Chrome/159', webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/browser/owned-login` }),
+      };
+    }
+    if (String(url).endsWith('/json/list')) {
+      return { ok: true, json: async () => (closed ? [] : pages) };
+    }
+    return { ok: false, json: async () => ({}) };
+  };
+  const persistent = {
+    closed: false,
+    async send(method, params = {}) {
+      if (method === 'Page.navigate') {
+        navigations.push(params.url);
+        pages[0].url = params.url;
+        return {};
+      }
+      if (method === 'Network.getCookies') {
+        cookiePolls += 1;
+        if (closeDuringScan && cookiePolls === 2) {
+          pages.splice(0, pages.length);
+          return { cookies: [] };
+        }
+        const loggedIn = initialLogin || cookiePolls > loginAfterPolls;
+        return { cookies: loggedIn ? [{ name: 'wr_skey', value: 'test' }, { name: 'wr_vid', value: '1' }] : [] };
+      }
+      if (method === 'Runtime.evaluate') {
+        if (String(params.expression || '').includes('wr_login_modal_qr_wrapper_container')) {
+          return { result: { value: qrVisible } };
+        }
+        if (String(params.expression || '').includes('wr_index_page_top_section_header_action_link')) {
+          loginClicks += 1;
+          qrVisible = true;
+          return { result: { value: true } };
+        }
+        return { result: { value: '{"asks":[],"navs":[],"close":false,"location":null}' } };
+      }
+      return {};
+    },
+    close() { this.closed = true; },
+  };
+  const cdpCallImpl = async (_ws, method, params) => {
+    if (method === 'Browser.getWindowForTarget') return { windowId: 7 };
+    if (method === 'Browser.setWindowBounds') { bounds.push(params.bounds); return {}; }
+    if (method === 'Browser.close') { closed = true; return {}; }
+    throw new Error(`unexpected cdp call: ${method}`);
+  };
+  const reader = createReaderWindow({
+    dataDir,
+    chromeCandidates: [process.execPath],
+    spawnImpl,
+    fetchImpl,
+    cdpCallImpl,
+    openCdpImpl: async () => persistent,
+    pollIntervalMs: 5,
+    pollFailureLimit: 3,
+  });
+  return { reader, targetUrl, navigations, bounds, argsSeen, pages, isClosed: () => closed, getLoginClicks: () => loginClicks };
+}
+
+test('未登录时在默认宽度直接打开微信读书首页二维码，登录成功后跳回目标书页', async (t) => {
+  const { reader, targetUrl, navigations, bounds, argsSeen, isClosed, getLoginClicks } = await setupLoginFlow(t, { loginAfterPolls: 2 });
+  const opened = await reader.open(targetUrl, { title: '鬼吹灯II' });
+  assert.equal(opened.cancelled, undefined);
+  assert.equal(opened.reused, false);
+  assert.deepEqual(navigations, ['https://weread.qq.com/', targetUrl]);
+  assert.ok(getLoginClicks() >= 1, '首页未自动弹层时应点击登录入口触发二维码');
+  assert.equal(bounds.length, 0, '登录过程不应放大或恢复窗口尺寸');
+  assert.ok(argsSeen[0].some((item) => item === '--window-size=460,920'));
+  assert.equal(isClosed(), false);
+  await reader.close();
+});
+
+test('已登录时跳过首页，直接打开目标书页', async (t) => {
+  const { reader, targetUrl, navigations, bounds } = await setupLoginFlow(t, { initialLogin: true });
+  const opened = await reader.open(targetUrl, { title: '鬼吹灯II' });
+  assert.equal(opened.cancelled, undefined);
+  assert.equal(opened.reused, false);
+  assert.deepEqual(navigations, [targetUrl]);
+  assert.equal(bounds.length, 0);
+  await reader.close();
+});
+
+test('扫码完成前关闭窗口则取消并关闭会话', async (t) => {
+  const { reader, targetUrl, navigations, isClosed } = await setupLoginFlow(t, { closeDuringScan: true });
+  const opened = await reader.open(targetUrl, { title: '鬼吹灯II' });
+  assert.equal(opened.cancelled, true);
+  assert.equal(isClosed(), true);
+  assert.deepEqual(navigations, ['https://weread.qq.com/']);
   await reader.close();
 });
