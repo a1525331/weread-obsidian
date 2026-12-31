@@ -47,6 +47,12 @@ dsh plugin --profile desktop add github:a1525331/weread-obsidian
 
 安装后重启 DSH，从左侧栏打开「微读&DSH」。运行环境需 DSH 0.2.3+ 与 Node 22.19+；独立阅读窗口需要本机已安装 Chrome。
 
+关于**来源链接**与**无法检测更新**：
+
+- 从 GitHub 源安装时，DSH 插件页会在版本/日期下方显示一行安装来源链接（`git+https://github.com/...`）。这是 DSH 对非 npm 安装源的固定展示，只有依赖写成版本号的 npm 安装才会隐藏。
+- 这种安装方式的更新检测需要访问 GitHub（读取仓库 `package.json` 的版本并比对 HEAD commit）。网络访问不了 GitHub 的机器会显示「无法检测更新」，这与插件本身无关。
+- 解决办法：在那一台机器的 DSH 打开 **设置 → 插件 → 插件配置 → 下载区域** 选择「中国大陆」（GitHub 走国内加速、npm 走镜像），或在「GitHub 加速」里填写可用的 HTTPS 加速前缀，或给 DSH 配代理。插件发布到 npm 并被插件市场收录后，安装来源会变为版本号，来源链接行随之隐藏，更新检测也改走 npm 镜像。
+
 ## 快速开始
 
 1. 在「连接与导出」中填写微信读书 API Key（`wrk-` 开头），点击「保存 Key」。
@@ -81,6 +87,7 @@ dsh plugin --profile desktop add github:a1525331/weread-obsidian
 - 阅读窗口登录态仅保存在本机 DSH 数据目录的专用 Chrome profile 中，插件不会接管其他 Chrome。
 - 同步数据与导出内容保存在本机；网络请求只发往微信读书官方服务，提问内容按 DSH 的会话与模型配置处理。
 - 更换或解绑 API Key 时，插件会清理旧账号的书架 / 搜索缓存与待处理提问。
+- 在 DSH 中卸载插件时，会在后台删除本机保存的 API Key 凭据，以及插件数据目录（含 Obsidian 导出地址等设置、账号标识、本地快照、阅读窗口登录态 Chrome profile）。已导出到 Obsidian 的 Markdown 不会被删除。停用、重载或更新插件不会触发清理；运行期卸载后约 2 分钟完成清理（更新时包目录短暂缺失不会误删）。
 
 ## 说明与限制
 

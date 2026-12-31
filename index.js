@@ -1,5 +1,5 @@
 import os from 'node:os';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { WeReadGateway } from './lib/gateway.js';
 import { createGatewayFetch } from './lib/gateway-fetch.js';
@@ -10,6 +10,7 @@ import { exportToObsidian } from './lib/exporter.js';
 import { createReaderWindow, isReaderUrl } from './lib/reader.js';
 import { createAskQueue } from './lib/ask-queue.js';
 import { sessionKeyFor, legacySessionKeysFor, dedicatedSessionKeyFor } from './lib/session-keys.js';
+import { createUninstallCleanup, rootStateOf, unloadedAlone } from './lib/uninstall-cleanup.js';
 
 export const name = 'weread-obsidian';
 export const inject = ['webServer', 'credentials'];
@@ -118,8 +119,20 @@ async function readBody(req) {
 }
 
 export function apply(ctx, config = {}) {
-  const store = new PluginStore(resolveDataDir(config));
+  const dataDir = resolveDataDir(config);
+  const store = new PluginStore(dataDir);
   const ready = store.init();
+  const activeRootState = rootStateOf(ctx);
+  // 卸载时删除本机登录态（Chrome profile）、API Key 凭据与保存的设置/快照；DSH 正常退出不触发。
+  const uninstallCleanup = createUninstallCleanup({
+    dataDir,
+    packageName: name,
+    onWipe: async () => {
+      try { await ctx.credentials.deleteRecord(KEY_ID); } catch { /* ignore */ }
+      try { rmSync(dataDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    },
+  });
+  uninstallCleanup.cancel();
   const gatewayFetch = typeof config.gatewayFetch === 'function' ? config.gatewayFetch : createGatewayFetch();
   let cookieFallback = null;
 
@@ -316,7 +329,7 @@ export function apply(ctx, config = {}) {
   }
 
   const reader = createReaderWindow({
-    dataDir: resolveDataDir(config),
+    dataDir,
     chromeCandidates: Array.isArray(config.chromeCandidates) ? config.chromeCandidates : undefined,
     onAsk: enqueueReaderAsk,
   });
@@ -712,6 +725,10 @@ export function apply(ctx, config = {}) {
     handler: handleHttp,
   }));
   if (typeof ctx.effect === 'function') {
-    ctx.effect(() => () => { reader.close().catch(() => {}); });
+    ctx.effect(() => () => {
+      reader.close().catch(() => {});
+      if (!unloadedAlone(ctx, activeRootState)) return;
+      uninstallCleanup.schedule();
+    });
   }
 }

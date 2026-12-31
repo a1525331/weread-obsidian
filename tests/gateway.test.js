@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { WeReadGateway } from '../lib/gateway.js';
+
+const PACKAGE_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 function jsonResponse(value, status = 200) {
   return new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
@@ -31,7 +34,7 @@ test('请求头里的版本号来自 package.json', async () => {
     },
   });
   await gateway.call({ api_name: '/user' });
-  assert.equal(userAgent, 'weread-obsidian/0.2.4');
+  assert.equal(userAgent, `weread-obsidian/${PACKAGE_VERSION}`);
 });
 
 test('推荐接口自动携带 context，且移除其中的凭据', async () => {
