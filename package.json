@@ -1,6 +1,6 @@
 {
   "name": "weread-obsidian",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Read WeRead in a dedicated window, ask DSH about the current book, and export reading statistics, highlights and reviews to Obsidian.",
   "license": "MIT",
   "homepage": "https://github.com/a1525331/weread-obsidian#readme",
