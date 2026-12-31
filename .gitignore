@@ -6,3 +6,5 @@ coverage/
 .weread-obsidian-backup/
 # 旧版 Python 源码仅本地参考，含个人路径，不进入公开仓库
 legacy/
+# 内部提交记录与市场条目副本，仅本地参考，不进入公开仓库
+publish/

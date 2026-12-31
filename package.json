@@ -1,6 +1,6 @@
 {
   "name": "weread-obsidian",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Read WeRead in a dedicated window, ask DSH about the current book, and export reading statistics, highlights and reviews to Obsidian.",
   "license": "MIT",
   "homepage": "https://github.com/a1525331/weread-obsidian#readme",
@@ -15,7 +15,7 @@
   "main": "index.js",
   "engines": {
     "node": ">=22.19",
-    "dsh": ">=0.2.2"
+    "dsh": ">=0.2.3"
   },
   "keywords": [
     "dsh-plugin",

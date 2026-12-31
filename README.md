@@ -2,7 +2,7 @@
 
 在 DSH 中管理微信读书书架、用独立阅读窗口阅读、向 DSH 提问，并把阅读统计、单书明细、划线和个人想法持续导出到 Obsidian。
 
-`DSH ≥ 0.2.2` · `MIT` · 本机 Chrome
+`DSH ≥ 0.2.3` · `MIT` · 本机 Chrome
 
 ![阅读记录界面预览](assets/screenshots/main-records.jpg)
 *界面预览｜「记录」页（卡片主题）：月度阅读概览、正在读与阅读统计。*
@@ -45,7 +45,7 @@
 dsh plugin --profile desktop add github:a1525331/weread-obsidian
 ```
 
-安装后重启 DSH，从左侧栏打开「微读&DSH」。运行环境需 DSH 0.2.2+ 与 Node 22.19+；独立阅读窗口需要本机已安装 Chrome。
+安装后重启 DSH，从左侧栏打开「微读&DSH」。运行环境需 DSH 0.2.3+ 与 Node 22.19+；独立阅读窗口需要本机已安装 Chrome。
 
 ## 快速开始
 
@@ -98,7 +98,7 @@ dsh plugin --profile desktop add github:a1525331/weread-obsidian
 npm run verify
 ```
 
-该命令会执行语法检查、发布包字段检查与全部 `node --test` 用例；本机有 Chrome 时会额外执行阅读页 DOM fixture 测试。开发和测试需要 Node ≥ 22.19、DSH ≥ 0.2.2。
+该命令会执行语法检查、发布包字段检查与全部 `node --test` 用例；本机有 Chrome 时会额外执行阅读页 DOM fixture 测试。开发和测试需要 Node ≥ 22.19、DSH ≥ 0.2.3。
 
 ## License
 
