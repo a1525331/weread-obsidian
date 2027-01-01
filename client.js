@@ -793,14 +793,27 @@ window.__ModuleLoader__.load({
       const groups = Array.isArray(search.results) ? search.results : [];
       const visible = groups.filter((group) => Array.isArray(group?.books) && group.books.length);
       const shelfSet = shelfBookIds && typeof shelfBookIds.has === 'function' ? shelfBookIds : new Set(shelfBookIds || []);
-      if (!visible.length) {
-        if (search.loading) return h('div', { className: 'wob-empty-inline' }, h('strong', null, '正在搜索…'));
-        if (!search.searched) return h('div', { className: 'wob-empty-inline' }, h('strong', null, '搜索微信读书书城'), h('div', null, '输入书名、作者或关键词，点击搜索；点击结果即可进入阅读。'));
-        return h('div', { className: 'wob-empty-inline' }, h('strong', null, '没有找到相关结果'), h('div', null, '换个关键词，或切换搜索类型再试。'));
-      }
       const loadedPages = Math.max(1, Array.isArray(search.pages) ? search.pages.length : 1);
       const currentPage = Math.max(1, Number(search.page) || 1);
       const hasNext = currentPage < loadedPages || Boolean(search.hasMore);
+      if (!visible.length) {
+        if (search.loading) return h('div', { className: 'wob-empty-inline' }, h('strong', null, '正在搜索…'));
+        if (!search.searched) return h('div', { className: 'wob-empty-inline' }, h('strong', null, '搜索微信读书书城'), h('div', null, '输入书名、作者或关键词，点击搜索；点击结果即可进入阅读。'));
+        if (loadedPages > 1 || currentPage > 1) {
+          return h('div', { className: 'wob-search-results' },
+            h('div', { className: 'wob-empty-inline' }, h('strong', null, '没有找到相关结果'), h('div', null, '换个关键词，或切换搜索类型再试。')),
+            h('nav', { className: 'wob-shelf-pager wob-search-pager', 'aria-label': '书城搜索分页' },
+              h('div', { className: 'wob-shelf-pager-info' }, `第 ${currentPage} 页${hasNext ? '' : ' · 已到末页'}`),
+              h('div', { className: 'wob-shelf-pager-actions' },
+                h('button', { type: 'button', className: 'wob-page-btn', disabled: Boolean(search.loading) || currentPage <= 1, onClick: () => onPageChange(currentPage - 1) }, '上一页'),
+                h('button', { type: 'button', className: 'wob-page-btn on', 'aria-current': 'page', disabled: true }, String(currentPage)),
+                h('button', { type: 'button', className: 'wob-page-btn', disabled: Boolean(search.loading) || !hasNext, onClick: () => onPageChange(currentPage + 1) }, search.loading ? '加载中…' : '下一页'),
+              ),
+            ),
+          );
+        }
+        return h('div', { className: 'wob-empty-inline' }, h('strong', null, '没有找到相关结果'), h('div', null, '换个关键词，或切换搜索类型再试。'));
+      }
       const pageItems = [];
       for (let index = 1; index <= loadedPages; index += 1) {
         if (loadedPages > 7 && index !== 1 && index !== loadedPages && Math.abs(index - currentPage) > 1) {
@@ -946,7 +959,10 @@ window.__ModuleLoader__.load({
                   placeholder: '搜索书名、作者或关键词',
                   'aria-label': '书城搜索关键词',
                   onChange: (event) => updateSearch({ keyword: event.target.value }),
-                  onKeyDown: (event) => { if (event.key === 'Enter' && !search.loading) runStoreSearch(); },
+                  onKeyDown: (event) => {
+                    if (event.isComposing || event.keyCode === 229) return;
+                    if (event.key === 'Enter' && !search.loading) runStoreSearch();
+                  },
                 }),
                 h(Button, { primary: true, disabled: Boolean(search.loading) || !search.keyword.trim(), onClick: runStoreSearch }, search.loading ? '搜索中…' : '搜索'),
               ),
@@ -1406,8 +1422,10 @@ window.__ModuleLoader__.load({
           } else {
             setMessage(`最近同步：${next.snapshot.exportedAt || '未知'}`);
           }
+          return true;
         } catch (err) {
           setError(err.message);
+          return false;
         } finally {
           setBusy('');
         }
@@ -1415,17 +1433,22 @@ window.__ModuleLoader__.load({
 
       const saveKey = () => {
         progressRoundRef.current += 1;
+        searchRequestRef.current += 1;
         return action('key', async () => {
-          await api('key', { method: 'POST', body: JSON.stringify({ key: keyInput }) });
+          const result = await api('key', { method: 'POST', body: JSON.stringify({ key: keyInput }) });
           setKeyInput('');
           setShelf({ loading: false, loaded: false, error: '', data: null });
           setSearch({ keyword: '', scope: 10, loading: false, error: '', results: [], hasMore: false, searched: false, maxIdx: 0, page: 1, pages: [] });
-        }, 'API Key 已校验并保存；阅读窗口使用独立微信登录，不受 Key 切换影响。');
+          return result;
+        }, (result) => (result?.warning
+          ? result.warning
+          : 'API Key 已校验并保存；阅读窗口使用独立微信登录，不受 Key 切换影响。'));
       };
 
       const removeKey = () => {
         if (!window.confirm('确定解绑当前 API Key 吗？已有本地快照不会被删除。')) return;
         progressRoundRef.current += 1;
+        searchRequestRef.current += 1;
         setShelf({ loading: false, loaded: false, error: '', data: null });
         setSearch({ keyword: '', scope: 10, loading: false, error: '', results: [], hasMore: false, searched: false, maxIdx: 0, page: 1, pages: [] });
         action('key', () => api('key', { method: 'DELETE' }), '已解绑 API Key。');
@@ -1437,16 +1460,21 @@ window.__ModuleLoader__.load({
       }, '设置已保存。');
 
       const sync = () => action('sync', () => api('sync', { method: 'POST', body: JSON.stringify({ full }) }), (result) => {
+        setFull(false);
         const obsidian = result?.obsidian || {};
         if (obsidian.count > 0) return `同步完成，已写入 ${obsidian.count} 个 Markdown 文件。`;
-        if (vaultPath.trim()) return '同步完成，快照已保存；当前没有需要写入的 Markdown 文件。';
+        if (obsidian.path) return '同步完成，快照已保存；当前没有需要写入的 Markdown 文件。';
         return '同步完成，快照已保存；未填写 Obsidian 目录，跳过笔记导出。';
+      }).then((ok) => {
+        if (ok) void loadShelf(true);
       });
 
       const reexport = () => action('export', () => api('export', { method: 'POST', body: '{}' }), (result) => `已重新导出 ${result?.obsidian?.count || 0} 个 Markdown 文件。`);
 
       const accountName = snapshot?.profile?.name;
-      const configSummary = `${configured ? 'API Key 已保存' : '未配置 API Key'} · ${vaultPath.trim() ? vaultPath.trim() : '仅保存本地快照'}`;
+      const vaultSummary = vaultPath.trim() ? vaultPath.trim() : '仅保存本地快照';
+      const vaultDirty = dirty.current && String(data?.settings?.vaultPath || '') !== vaultPath;
+      const configSummary = `${configured ? 'API Key 已保存' : '未配置 API Key'} · ${vaultSummary}${vaultDirty ? '（未保存）' : ''}`;
 
       const updateSearch = useCallback((patch) => {
         const next = typeof patch === 'function' ? patch(searchRef.current) : patch;
@@ -1483,6 +1511,7 @@ window.__ModuleLoader__.load({
       }, []);
 
       const openAskSession = async () => {
+        if (busy) return;
         setBusy('ask-session');
         setError('');
         try {
@@ -1503,6 +1532,7 @@ window.__ModuleLoader__.load({
         if (!force) {
           const cached = pages[targetPage - 1];
           if (cached) {
+            searchRequestRef.current += 1;
             updateSearch({
               page: targetPage,
               results: cached.results,
@@ -1597,7 +1627,7 @@ window.__ModuleLoader__.load({
               ),
               h(Button, {
                 subtle: true,
-                disabled: busy === 'ask-session',
+                disabled: Boolean(busy),
                 onClick: openAskSession,
                 title: '打开 WeRead 专用的问 DSH 会话；首次创建，之后在同一会话里继续，进入后手动输入问题',
               }, busy === 'ask-session' ? '正在打开…' : '打开问 DSH 会话'),
@@ -1661,11 +1691,25 @@ window.__ModuleLoader__.load({
           h('div', { className: 'wob-config-footer' },
             h('div', { className: 'wob-config-checks' },
               h('label', { className: 'wob-check' },
-                h('input', { type: 'checkbox', checked: fetchBookExtra, onChange: (event) => { dirty.current = true; setFetchBookExtra(event.target.checked); } }),
+                h('input', {
+                  type: 'checkbox',
+                  checked: fetchBookExtra,
+                  disabled: Boolean(busy),
+                  onChange: async (event) => {
+                    const checked = event.target.checked;
+                    setFetchBookExtra(checked);
+                    try {
+                      await api('settings', { method: 'POST', body: JSON.stringify({ fetchBookExtra: checked }) });
+                    } catch (err) {
+                      setFetchBookExtra(!checked);
+                      setError(`保存设置失败：${err.message}`);
+                    }
+                  },
+                }),
                 ' 补充出版社、分类、ISBN（较慢）',
               ),
               h('label', { className: 'wob-check' },
-                h('input', { type: 'checkbox', checked: full, onChange: (event) => setFull(event.target.checked) }),
+                h('input', { type: 'checkbox', checked: full, disabled: Boolean(busy), onChange: (event) => setFull(event.target.checked) }),
                 ' 下次强制全量同步',
               ),
             ),

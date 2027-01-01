@@ -70,10 +70,13 @@ export function isLoopbackHostHeader(value) {
   if (host.startsWith('[')) {
     const end = host.indexOf(']');
     if (end < 0) return false;
+    const rest = host.slice(end + 1);
+    if (rest && !/^:\d+$/.test(rest)) return false;
     host = host.slice(1, end);
   } else {
     const parts = host.split(':');
     if (parts.length > 2) return false;
+    if (parts.length === 2 && !/^\d+$/.test(parts[1])) return false;
     host = parts[0];
   }
   return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '0:0:0:0:0:0:0:1';
@@ -141,14 +144,14 @@ export function apply(ctx, config = {}) {
     return record?.kind === 'api-key' ? String(record.key || '') : '';
   }
 
-  async function createGateway(apiKey = '') {
+  async function createGateway(apiKey = '', { fallback = true } = {}) {
     const key = apiKey || await readKey();
     return new WeReadGateway({
       apiKey: key,
       skillVersion: config.skillVersion || '1.0.7',
       timeoutMs: Number(config.requestTimeoutMs) || 30000,
       fetchImpl: gatewayFetch,
-      fallback: cookieFallback,
+      fallback: fallback ? cookieFallback : null,
     });
   }
 
@@ -177,6 +180,7 @@ export function apply(ctx, config = {}) {
     bookProgressCache.clear();
     bookInfoCache.clear();
     if (asks) askQueue.clear();
+    try { cookieFallback?.clear?.(); } catch { /* ignore */ }
   }
 
   function bookInfoNeedsFill(info, item = {}) {
@@ -281,10 +285,15 @@ export function apply(ctx, config = {}) {
         const sessions = await store.loadBookSessions();
         let entry = sessions[bookKey];
         if (!entry) {
-          const legacyKey = legacySessionKeysFor(cleanBook).find((key) => sessions[key]?.sessionId);
+          const legacyKeys = legacySessionKeysFor(cleanBook);
+          const legacyKey = legacyKeys.find((key) => sessions[key]?.sessionId);
           if (legacyKey) {
             entry = sessions[legacyKey];
-            await store.saveBookSession(bookKey, entry.sessionId, entry.workspacePath).catch(() => {});
+            try {
+              await store.saveBookSession(bookKey, entry.sessionId, entry.workspacePath);
+              // 旧键没有账号隔离，迁移到 v2 键后删除，避免后续账号继续命中。
+              await store.deleteBookSessions(legacyKeys);
+            } catch { /* 迁移失败时保留旧映射 */ }
           }
         }
         existingSessionId = entry?.sessionId || '';
@@ -404,19 +413,34 @@ export function apply(ctx, config = {}) {
       if (!/^wrk-\S{8,}$/.test(key)) {
         return sendJson(res, 400, { error: 'API Key 应以 wrk- 开头，且不能包含空白字符。' });
       }
-      const gateway = await createGateway(key);
+      // 校验 Key 时不能走本机 Cookie 回退，否则无效 Key 会被阅读窗口登录态“校验通过”。
+      const gateway = await createGateway(key, { fallback: false });
       let profile;
+      let warning = '';
       try {
         profile = await gateway.call({ api_name: '/user' });
       } catch (error) {
-        return sendJson(res, error.status === 401 || error.status === 403 ? 401 : 502, {
-          error: `API Key 校验失败：${errorText(error)}`,
-        });
+        if (error?.status !== 403) {
+          return sendJson(res, error?.status === 401 ? 401 : 502, {
+            error: `API Key 校验失败：${errorText(error)}`,
+          });
+        }
+        // 403 是网关拒绝（Key 被风控或停用），不是无效 Key（无效 Key 返回 401 鉴权失败）。
+        // 仍保存 Key，同步时会自动走本机阅读登录态通道；账号信息尽量从登录态取。
+        let cookieProfile = null;
+        try { cookieProfile = await cookieFallback?.call?.({ api_name: '/user' }); } catch { /* ignore */ }
+        profile = cookieProfile && typeof cookieProfile === 'object' ? cookieProfile : {};
+        warning = '微信读书网关返回 403（Key 可能被风控或停用）：已保存 Key，同步时会自动改用本机阅读登录态通道。';
       }
       await ctx.credentials.modifyRecord(KEY_ID, async () => ({ kind: 'api-key', key }));
-      await store.saveSettings({ currentUserVid: String(profile.userVid || '') });
+      const profileVid = String(profile?.userVid || '');
+      if (profileVid) await store.saveSettings({ currentUserVid: profileVid });
       invalidateCaches({ asks: true });
-      return sendJson(res, 200, { configured: true, profile: { name: profile.name || '', userVid: profile.userVid } });
+      return sendJson(res, 200, {
+        configured: true,
+        profile: { name: profile?.name || '', userVid: profileVid },
+        ...(warning ? { warning } : {}),
+      });
     },
 
     'DELETE key': async (_req, res) => {
@@ -577,9 +601,7 @@ export function apply(ctx, config = {}) {
       try { bookSessions = await store.loadBookSessions(); } catch { bookSessions = {}; }
       function existingSessionFor(item) {
         const direct = bookSessions[item.bookKey]?.sessionId;
-        if (direct) return direct;
-        const legacyKey = legacySessionKeysFor(item.book).find((key) => bookSessions[key]?.sessionId);
-        return legacyKey ? bookSessions[legacyKey].sessionId : (item.existingSessionId || '');
+        return direct || item.existingSessionId || '';
       }
       return sendJson(res, 200, {
         asks: asks.map((item) => ({
@@ -679,6 +701,7 @@ export function apply(ctx, config = {}) {
         searchCache.clear();
         bookProgressCache.clear();
         bookInfoCache.clear();
+        try { cookieFallback?.clear?.(); } catch { /* ignore */ }
         if (String(previous.currentUserVid || '') !== String(result.snapshot?.profile?.userVid || '')) {
           askQueue.clear();
         }

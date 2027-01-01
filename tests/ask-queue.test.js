@@ -28,3 +28,15 @@ test('提问队列用租约领取，租约过期后可重投，ack 后移除', (
   queue.clear();
   assert.equal(queue.size(), 0);
 });
+
+test('尝试次数耗尽且租约过期的提问会被移除，不再占队列位置', () => {
+  let now = 10_000;
+  const queue = createAskQueue({ leaseMs: 1_000, maxItems: 5, maxAttempts: 2, now: () => now });
+  queue.add({ id: 'a', prompt: 'A' });
+  assert.deepEqual(queue.claim().map((item) => item.id), ['a']);
+  now += 1_000;
+  assert.deepEqual(queue.claim().map((item) => item.id), ['a']);
+  now += 1_000;
+  assert.deepEqual(queue.claim(), [], '超过尝试上限后不再重复投递');
+  assert.equal(queue.size(), 0, '耗尽的条目应被移除');
+});

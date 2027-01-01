@@ -134,3 +134,34 @@ test('网关 403 走登录态通道时，无兜底接口沿用上次快照且不
   assert.equal(result.snapshot.noteDetails[0].readInfo.readingTime, 10);
   assert.ok(result.snapshot.notices.some((item) => item.type === 'fallback'));
 });
+
+test('重新抓取失败时保留上次的划线与想法，不被清空', async (t) => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'weread-sync-keep-'));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const store = new PluginStore(dataDir);
+  await store.init();
+  await store.saveSettings({ currentUserVid: '7', vaultPath: '' });
+  await store.saveSnapshot('7', previousSnapshot(), 'old');
+
+  const changedNotebook = { ...notebook(), noteCount: 9 };
+  const gateway = {
+    upgradeInfo: null,
+    async call(payload) {
+      switch (payload.api_name) {
+        case '/user': return { userVid: 7, name: '测试账号' };
+        case '/readdata/detail': return {};
+        case '/user/notebooks': return { books: [changedNotebook], totalBookCount: 1, totalNoteCount: 10, hasMore: 0 };
+        case '/book/readinfo': return { readingTime: 1 };
+        case '/book/bookmarklist': throw new Error('boom');
+        case '/review/list/mine': throw new Error('boom');
+        case '/book/recommend': return { books: [] };
+        default: throw new Error('未知接口 ' + payload.api_name);
+      }
+    },
+  };
+  const manager = new SyncManager({ store, getGateway: async () => gateway, concurrency: 1, fullRefreshDays: 30 });
+  const result = await manager.sync();
+  assert.equal(result.snapshot.noteDetails[0].bookmarkList.updated[0].bookmarkId, 'old-mark');
+  assert.equal(result.snapshot.noteDetails[0].mineReviews[0].review.reviewId, 'old-review');
+  assert.ok(result.snapshot.errors.length >= 2);
+});

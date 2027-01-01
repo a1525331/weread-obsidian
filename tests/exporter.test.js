@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -10,6 +10,7 @@ import {
   exportToObsidian,
   mergeNote,
   renderBookNote,
+  yamlStr,
 } from '../lib/exporter.js';
 
 function book(id = 'book-1', title = '测试书') {
@@ -93,4 +94,33 @@ test('frontmatter 的用户字段不会被程序字段覆盖', () => {
   const { pairs } = buildParts(book(), '2026-01-02');
   assert.equal(pairs.filter(([key]) => key === 'title').length, 1);
   assert.equal(pairs.find(([key]) => key === 'status')[1], 'status: 在读');
+});
+
+test('yamlStr 给易误读的值加引号，普通中文书名保持裸值', () => {
+  assert.equal(yamlStr('测试书'), '测试书');
+  assert.equal(yamlStr('true'), '"true"');
+  assert.equal(yamlStr('123'), '"123"');
+  assert.equal(yamlStr('a: b'), '"a: b"');
+  assert.equal(yamlStr('#tag'), '"#tag"');
+  assert.equal(yamlStr('- item'), '"- item"');
+  assert.equal(yamlStr(' 前后有空格 '), '" 前后有空格 "');
+});
+
+test('与概览同名或仅大小写不同的书籍不会互相覆盖', async (t) => {
+  const vault = await mkdtemp(path.join(tmpdir(), 'weread-obsidian-dup-'));
+  t.after(() => rm(vault, { recursive: true, force: true }));
+  const data = {
+    exportedAt: '2026-01-02T03:04:05',
+    profile: { name: '测试账号' },
+    reading: {}, notebooksMeta: {}, notebooks: [],
+    noteDetails: [book('id-1', '微信读书统计'), book('id-2', 'Book'), book('id-3', 'book')],
+    errors: [],
+  };
+  const result = await exportToObsidian(data, vault);
+  const files = (await readdir(vault)).sort();
+  assert.ok(files.includes('微信读书统计.md'), '概览文件应保留');
+  assert.ok(files.some((name) => name === '微信读书统计 - id-1.md'), '与概览同名的书应带 bookId 后缀');
+  assert.equal(result.written.length, 4);
+  assert.ok(files.includes('Book - id-2.md'));
+  assert.ok(files.includes('book - id-3.md'));
 });

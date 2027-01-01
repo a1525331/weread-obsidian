@@ -540,3 +540,26 @@ test('更换 API Key 会清空旧账号的书架与搜索缓存', async (t) => {
   assert.equal(JSON.parse(res.body).results[0].title, 'new');
   assert.equal(searchCalls, 2);
 });
+
+test('保存 Key：网关 403 仍保存并提示走登录态，401 无效 Key 仍拒绝', async (t) => {
+  const { route, request, credentials } = await setup(t);
+  const previousFetch = globalThis.fetch;
+  let gatewayStatus = 403;
+  globalThis.fetch = async () => new Response(JSON.stringify(gatewayStatus === 403 ? {} : { errcode: -2013, errmsg: '鉴权失败' }), { status: gatewayStatus });
+  t.after(() => { globalThis.fetch = previousFetch; });
+
+  gatewayStatus = 401;
+  const bad = response();
+  await route.handler(request('key', '127.0.0.1:3080', { method: 'POST', body: { key: 'wrk-this-key-is-invalid' } }), bad, owner);
+  assert.equal(bad.status, 401);
+  assert.equal(credentials.has('weread-obsidian/api-key'), false);
+
+  gatewayStatus = 403;
+  const ok = response();
+  await route.handler(request('key', '127.0.0.1:3080', { method: 'POST', body: { key: 'wrk-this-key-is-valid' } }), ok, owner);
+  assert.equal(ok.status, 200);
+  const payload = JSON.parse(ok.body);
+  assert.equal(payload.configured, true);
+  assert.match(payload.warning, /403/);
+  assert.equal(credentials.get('weread-obsidian/api-key').key, 'wrk-this-key-is-valid');
+});

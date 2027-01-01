@@ -24,3 +24,24 @@ test('快照读取命中内存缓存，外部修改后可自动失效', async ()
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test('设置文件损坏时从备份恢复并回写，两个都坏则报错而不是静默清空', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'wob-store-corrupt-'));
+  try {
+    const store = new PluginStore(dir);
+    await store.init();
+    await store.saveSettings({ vaultPath: 'D:\\vault-1' });
+    await store.saveSettings({ vaultPath: 'D:\\vault-2' });
+    await fs.writeFile(store.settingsPath, '{broken json', 'utf8');
+    const recovered = await store.loadSettings();
+    assert.equal(recovered.vaultPath, 'D:\\vault-1', '应从上一份备份恢复');
+    const restoredText = await fs.readFile(store.settingsPath, 'utf8');
+    assert.equal(JSON.parse(restoredText).vaultPath, 'D:\\vault-1', '损坏的主文件应立刻被恢复');
+
+    await fs.writeFile(store.settingsPath, '{broken json', 'utf8');
+    await fs.writeFile(path.join(dir, 'backups', 'settings.json.bak'), 'also broken', 'utf8');
+    await assert.rejects(() => store.loadSettings());
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
