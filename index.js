@@ -126,12 +126,19 @@ export function apply(ctx, config = {}) {
   const store = new PluginStore(dataDir);
   const ready = store.init();
   const activeRootState = rootStateOf(ctx);
+  // 卸载清理在 dispose 之后才执行，那时 ctx 已失效；先把凭据服务的方法绑好，保证仍能删掉 API Key。
+  const credentialsService = ctx.credentials;
+  const deleteKeyRecord = typeof credentialsService?.deleteRecord === 'function'
+    ? credentialsService.deleteRecord.bind(credentialsService)
+    : null;
   // 卸载时删除本机登录态（Chrome profile）、API Key 凭据与保存的设置/快照；DSH 正常退出不触发。
   const uninstallCleanup = createUninstallCleanup({
     dataDir,
     packageName: name,
+    confirmMs: Number.isFinite(config.uninstallConfirmMs) ? config.uninstallConfirmMs : undefined,
+    pollMs: Number.isFinite(config.uninstallPollMs) ? config.uninstallPollMs : undefined,
     onWipe: async () => {
-      try { await ctx.credentials.deleteRecord(KEY_ID); } catch { /* ignore */ }
+      try { if (deleteKeyRecord) await deleteKeyRecord(KEY_ID); } catch { /* ignore */ }
       try { rmSync(dataDir, { recursive: true, force: true }); } catch { /* ignore */ }
     },
   });
