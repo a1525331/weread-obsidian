@@ -66,6 +66,10 @@ test('阅读页注入脚本包含隐藏顶栏、问 DSH 与句下书友想法', 
   assert.match(READER_DRAIN_EXPRESSION, /wr-dsh-entering/);
   assert.match(READER_DRAIN_EXPRESSION, /prefers-reduced-motion/);
   assert.match(READER_DRAIN_EXPRESSION, /webkit-scrollbar/);
+  assert.match(READER_DRAIN_EXPRESSION, /wr-dsh-scrollbar/);
+  assert.match(READER_DRAIN_EXPRESSION, /is-dragging/);
+  assert.match(READER_DRAIN_EXPRESSION, /scrollbar-width: none/);
+  assert.match(READER_DRAIN_EXPRESSION, /requestChapterNav\('next', 'edge'\)/);
   assert.match(READER_DRAIN_EXPRESSION, /AI问书/);
   assert.match(READER_DRAIN_EXPRESSION, /openAskSheet/);
   assert.match(READER_DRAIN_EXPRESSION, /wr-dsh-ask-input/);
@@ -134,6 +138,8 @@ test('阅读器集中维护站点选择器，并暴露能力检测与降级记�
 test('阅读窗口章节导航走真实点击并支持目录回退', async () => {
   const source = await fs.readFile(new URL('../lib/reader.js', import.meta.url), 'utf8');
   assert.match(source, /clickNativeChapter/);
+  assert.match(source, /clickHiddenNativeButton/);
+  assert.match(source, /__wrDshNativeNav = Date.now\(\)/);
   assert.match(source, /clickCatalogChapter/);
   assert.match(source, /clickEdgeChapter/);
   assert.match(source, /readerCatalog_list_item/);
